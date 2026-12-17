@@ -1,0 +1,159 @@
+# Models
+
+[BetterModel](https://github.com/toxicity188/BetterModel) 3.8.0 or newer draws the animals. Put the `.bbmodel` files
+into `plugins/BetterModel/models/` and run `/bettermodel reload`; players need BetterModel's resource pack.
+
+## Which model an animal wears
+
+A species names a model per stage:
+
+```yaml
+model:
+  stages:
+    baby:  { model: foal }
+    adult: { model: horse }
+```
+
+`horse` is the file `horse.bbmodel`. BetterModel knows a model by its file name only, so write the name without
+folders, using `a-z`, `0-9`, `_` and `.`.
+
+An animal wears the model of the stage it is in, and its model grows smoothly from the `scale` of that stage to the
+scale of the next one as the stage passes (see [Stages and growth](Species#stages-and-growth)).
+A [breed](Species#breeds) may bring a model of its own for a stage, with its own animations and
+hidden `part#` bones.
+
+When BetterModel has no model of that name, the animal looks like its vanilla body and the server log has one warning
+per model. A [carrier](Species#carrier-bodies) without a model cannot be seen. Models added later
+appear after `/bettermodel reload`. Models are taken off the animals when the server stops and put back on start.
+
+## Natural colours and skins
+
+The animal keeps its natural `variant` when it wears a cosmetic skin. At spawn or birth, the server
+filters variants against the final genes, then chooses one by relative weight (default `1`).
+`gene: coat=ab` also accepts `ba`. No eligible entry means the normal breed or species appearance.
+Existing animals without a variant keep their appearance. Removing a skin reveals the saved colour.
+
+```yaml
+variants:
+  slate: { weight: 5, textures: pigeon_rock }
+breeds:
+  rock:
+    variants:
+      silver: { weight: 2, textures: pigeon_silver }
+skins:
+  available:
+    festival: { breeds: [rock], model: festival_bird }
+```
+
+Species variants are also available to breeds. A breed entry with the same id wins. For larger sets,
+use `variants/<species>/<id>.yml` or `variants/<species>/<breed>/<id>.yml`; a file overrides the
+corresponding inline fields. Appearance fields inherit in order: species stage, breed, natural colour,
+skin. A variant or skin can set `model`, `textures`, `scale`, `roles` and `fallback` for all stages
+or override them under `stages.adult`, `stages.baby`, etc. Texture sets are baked BetterModel models
+with matching bones. Use `model` for a different silhouette.
+
+## Contextual animation profiles
+
+Copy the four pigeon model files in `docs/models/` of the source checkout to BetterModel, rebuild the pack and spawn
+`/ma spawn pigeon rock` and `/ma spawn pigeon fantail`. Compare the tail and idle pose, then
+startle a bird. The head scans on the ground, the wings open at launch and the landing clip leads
+back to the ground cycle. The example uses a carrier, so install the models before spawning it.
+
+![Offline pose preview of the four pigeon variants on the ground and in flight](Pigeon-Profile)
+
+Set `model.profile: birds/pigeon` in a species to load
+[animations/birds/pigeon.yml](Pigeon-Profile).
+A derived profile can use `extends: birds/pigeon` and replace only selected entries:
+
+```yaml
+extends: birds/pigeon
+contexts:
+  ground: { walk: steps, walk_fear: hurry, walk_hurt: limp }
+  surface: { move: paddle }
+  water: { move: dive }
+speeds: { ground.walk: 1.8 }
+transitions:
+  default: { blend: 3t }
+  ground.walk -> ground.run: { sync: true, blend: 2t }
+  air -> ground: { animation: land, duration: 8t, blend_in: 2t, blend_out: 3t }
+layers:
+  blink: { clip: blink, bones: [eye_l, eye_r], priority: 3, interval: 4s }
+markers:
+  steps:
+    3t: { event: foot_down, sound: minecraft:block.grass.step }
+```
+
+The left side of a context entry is a role; the right side is the actual clip name. A breed can set
+`roles: { ground.idle: display }`. Actions use the current behavior animation, vertical flight uses
+`ascend` or `descend`, and other movement can use `move` or `idle`. The `_hurt` suffix applies during
+damage immunity, then the current mood suffix is tried. `idle_variants` lists occasional ground clips.
+Speeds are in blocks per second at normal playback; rates are limited to 0.25–4×.
+
+Transition lookup tries the exact role pair, `* -> role`, the context pair, `* -> context`, then
+`default`. `sync` waits for a loop boundary; BetterModel 3.8 cannot seek to an arbitrary frame.
+`interrupt: true` lets a new destination cut a transition short. A bridge animation needs a positive
+`duration`. Layers loop unless `interval` schedules a one-shot. Use `enabled_in: [ground.walk]` to
+restrict a layer. On shared bones the highest priority wins; layers do not add rotations together.
+
+Markers are keyed by clip and tick. They send `marker{name=foot_down}` to behavior and can also
+play a sound or spawn a data-free Paper `particle`. Give important actions a timeout as in
+[dove.yml](Behavior-Library), where either the
+`liftoff` marker or a timer leaves the launch state.
+For dropped food, `eat{r=8, bite=ground.eat, contact=6}` starts the clip when the animal reaches
+the food. Its `contact` marker sets the bite time, with `6` ticks as the fallback. The goal checks
+the food again before taking one item.
+
+## Animations without a profile
+
+The movement of an animal picks the animation:
+
+| The body | Animation |
+| --- | --- |
+| stands | `idle` |
+| is faster than `walk_speed` | `walk` |
+| is faster than `run_speed` | `run` |
+| is in water | `swim` |
+| flies and moves (`movement: flying` or `hover`) | `fly` |
+| flies in place | `fly_idle` |
+
+The speeds are in [config.yml](Configuration). When the model lacks an animation, another is played:
+`run` becomes `walk`, then `idle`; `glide` becomes `fly`, then `fly_idle`; everything ends at `idle`. A species can
+replace links of this chain and can use other names of its model:
+
+```yaml
+model:
+  animations:
+    peck: eat                   # the model's `peck` stands for `eat`
+    fallback: { run: fly }      # played when the model has no `run`
+```
+
+A standing animal now and then plays one of `idle2` to `idle9`, if the model has any.
+
+Behaviors do not drive the animals yet, so animations that belong to states and moods, such as `eat`, `sleep` or
+`walk_scared`, are not played.
+
+## Bone names
+
+A bone named `<type>#<name>` or `<type>#<name>@<size>` is a tag; other bones are ordinary parts of the model. The size
+is `small`, `medium` or `large`.
+
+| Type | Example | Meant for |
+| --- | --- | --- |
+| `cos` | `cos#head@large` | A place where a cosmetic is attached |
+| `part` | `part#saddle/leather` | A built-in detail, written `part#<slot>/<variant>` |
+| `seat` | `seat#rider` | A seat |
+| `fx` | `fx#mouth` | A place for effects |
+| `lead` | `lead#neck` | Where the lead is tied |
+| `harness` | `harness#back` | Where a cart or a plough is hitched |
+| `hit` | `hit#head` | A zone that can be hit or clicked |
+| `hide` | `hide#mane` | Bones hidden under a cosmetic |
+| `scar` | `scar#flank` | A place for scars and brands |
+
+Only `part` bones do something now: they are hidden, together with the bones inside them. The other tags are for
+features that are not there yet.
+
+Give every bone of a model its own name. BetterModel ignores case, so `Head` and `head` are the same bone.
+
+---
+
+[← Behavior](Behavior) · [Home](Home) · [Cosmetics →](Cosmetics)

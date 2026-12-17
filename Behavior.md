@@ -1,0 +1,234 @@
+# Behavior
+
+An animal whose species has a `behavior:` section decides what to do a few times a second while a player is near
+it. Further away it decides less often, and with no player within 96 blocks it does not decide at all; see
+[`simulation`](Configuration). Behaviors are state
+machines: files in `plugins/MAnimals/behaviors/`, which a species takes with `extends` and changes in its own
+`behavior:` section. See the [behavior library](Behavior-Library) for the format. `/ma reload` applies changes, and a saved animal
+comes back in the state it was in.
+
+The numbers of this page can be changed in the [`behavior` section of config.yml](Configuration).
+
+## Goals
+
+`goal:` of a state, or the movement mechanic of the same name, says what the body does.
+
+| Goal | What the animal does | Ends with |
+| --- | --- | --- |
+| `wander` | Walks to places within `r` blocks (8). | never |
+| `graze` | Walks to the nearest block of `blocks`, eats it once (it becomes the block `to`, dirt by default) and looks down at it. | `goal_failed` without such a block or a way to it |
+| `eat` | Walks to the nearest dropped item of the diet and eats one; without one, to the nearest feeder station. | `goal_done` after a mouthful, `goal_failed` without food |
+| `use_station` | Walks to the nearest station of `type` and eats from it, drinks from it or rests there (see [Stations](Stations)). | `goal_done` after use, `goal_failed` without such a station or when it is empty |
+| `flee` | Runs from `target` (`threat`) until `r` blocks away (16). | `goal_done` |
+| `follow` | Keeps within `distance` blocks (3) of `target` (`herd`). | `goal_failed` without a target |
+| `hunt` | Pursues `prey` or `target=threat` within `r` and attacks a visible mob in reach. | `goal_done` after one attack, `goal_failed` if the target is lost |
+| `move_to` | Walks to `target`. | `goal_done` or `goal_failed` |
+| `look_at` | Looks at `target` (`players`). | `goal_failed` without a target |
+| `stop` | Stands. | never |
+
+`speed` multiplies the speed of the body, and `target` is the name of a targeter without `@`:
+`flee{speed=1.6, target=players}`. A goal ordered by a mechanic lasts until the state of `activity` changes.
+
+## Actions
+
+```text
+mechanic{key=value} @targeter{key=value} ?condition ~delay
+```
+
+Without a targeter an action is done to the animal itself. A targeter that finds nobody skips the action. For the
+movement mechanics and `leap` the targeter says where to.
+
+| Mechanic | Arguments |
+| --- | --- |
+| `animation` | `name`; played once |
+| `sound` | `s`, `volume`, `pitch` |
+| `particles` | `p`, `count`; only particles that need no extra data |
+| `emote` | `icon` (MiniMessage text above the head), `time` |
+| `tint` | `bone`, `color=#rrggbb`; without `color` the tint is taken off |
+| `bone_visible` | `bone`, `visible` |
+| `goal` | `name` and the arguments of that goal |
+| `move_to`, `look_at`, `follow`, `flee`, `stop` | the arguments of the goal |
+| `eat` | `r`; eats one dropped item of the diet (see [Feeding](Feeding)) |
+| `jump`, `leap` | `power` |
+| `emotion` | `type`, `add`; raises the emotion of the animal or of the target by `add` (0…1) |
+| `signal` | `name`; the receiver gets the event `signal:<name>` and learns who the sender fears |
+| `goto` | `state` |
+| `cooldown` | `state`, `time` |
+| `var` | `name`, `set` or `add` |
+| `message`, `actionbar` | `text` (MiniMessage), sent to a targeted player |
+| `command` | `cmd`, run **by the console** once per target. Check what content packs run. |
+| `eat_crop`, `fertilize`, `till` | no arguments; the planting or the ground at the target. They need the [CustomCrops bridge](Crops). |
+
+`need`, `trust`, `give_item`, `drop`, `loot`, `place_block`, `break_block`, `damage`, `heal`, `effect`,
+`chat_emote`, `throw_rider` and `notify_owner` are accepted and do nothing yet. A load names the words of this kind
+that your behaviors use, targeters and events included.
+
+`goto`, `cooldown` and `var` change only the animal itself: another targeter than `@self` is an error. To reach other
+animals, send a `signal`.
+
+### Flows
+
+```yaml
+- sequence: [ ... ]                      # one after another, with `~delay` on the actions
+- random:
+    - { weight: 3, do: [ ... ] }
+    - { weight: 1, do: [ ... ] }
+- chance: 0.3
+  do: [ ... ]
+- repeat: 3
+  every: 1s
+  do: [ ... ]
+- if: night
+  then: [ ... ]
+  else: [ ... ]
+```
+
+Write the actions as block lists (`- ...`): the braces of a mechanic break the `[...]` form of YAML.
+
+## Templates
+
+A behavior file in `behaviors/` may be `abstract: true`; a species (or another template) takes it with `extends` and
+changes it in its own section:
+
+```yaml
+behavior:
+  extends: [base/animal, herd]
+  add_templates: [grazer]          # more templates after `extends`, at the end of the merge
+  override: { activity.idle.animation: stand_idle }
+  add: { activity.states.rear: { after: 2s -> ^idle } }
+  remove: [activity.play]
+```
+
+Transitions and interrupts of every template of a region or a state are added together instead of replacing one
+another. A stage of a species may bring templates of its own, so a young animal behaves like a young animal:
+
+```yaml
+stages:
+  baby: { behavior: { add_templates: [young] } }
+```
+
+That compiles a behavior of its own for the `baby` stage; the other stages run the behavior of the species. See
+[Stages and growth](Species#stages-and-growth).
+
+## Targeters
+
+`@self`, `@threat`, `@attacker`, `@herd{r}`, `@nearest{species, tag, r}`, `@players{r, owner_only}`,
+`@block{type, r}`, `@station{type, r}`, `@var{name}`, `@home`.
+
+`@home` is the nearest stall ([station](Stations)) within the search radius of a station.
+
+`@crop{r, ripe}` is the nearest planting of the [CustomCrops bridge](Crops), ripe by default.
+
+`@owner`, `@rider`, `@target`, `@mate`, `@young` and `@parent` find nobody yet.
+
+### Herds and predators
+
+The `herd` species tag links nearby members of the same species into a group.
+Members can be linked through a third animal. `@leader` picks the bravest adult,
+breaking ties by age. The leader does not follow itself. A member that spots a
+predator or takes damage warns the group with `signal:danger`. The `herd`
+behavior sends brave males to defend and the others to flee.
+
+For a hunting species, use `extends: [predator]` and set `predator_of: [chicken, rabbit]`
+at the species root. Once hunger exceeds 0.5 the predator stalks nearby prey
+and then dashes. Set `hunt_radius` and `dash_speed` in the behavior parameters.
+To make outside mobs trigger alarms, add their entity types to `predator` in
+`tags/entities.yml`.
+
+## Events
+
+`spawn`, `load`, `damaged{by}`, `low_health`, `sense{tag, r}`, `sound{type=thunder}`, `player_near{r}`,
+`interact{item, bone}`, `fed{item, quality, favorite}`, `drank{quality}`, `product{product, quality, station}`, `day`, `night`, `weather_change`,
+`thunder`, `season_change{from, to}`, `goal_done`, `goal_failed`, `signal:<name>`, `timeout`. With
+RealisticSeasons installed, `season_change` is raised when the season of the world turns; `from` and `to` are
+`spring`, `summer`, `autumn` and `winter`. See [Seasons](Seasons).
+
+`tag` is one of the `tags` of a species. The other events of the examples (`petted`, `mount`, ...) load but are
+not raised yet.
+
+A Shift+right-click with an empty hand opens the [animal card](Card) instead of doing nothing; a click with an
+item still goes to feeding and to the animal first.
+
+## Conditions
+
+`night`, `time`, `weather`, `biome`, `block_below`, `light`, `sheltered`, `in_water`, `ridden`, `age`, `gene(...)`,
+`bravery`, `aggression`, `sociability`, `curiosity`, `docility`, `emotion(...)`, `near(tag, r)` and
+`holding(item|#tag)` have values. `holding` is true when a player around holds the item in either hand; the item is
+`minecraft:apple`, the id of another provider, or a tag of [`tags/items.yml`](Tags). Needs,
+stage, trust and owners are not there yet; the console says so when a condition first asks for one. With
+PlaceholderAPI installed, `papi('%…%')` is the value of a placeholder for the rider of the animal; see
+[Localization and placeholders](Localization). With RealisticSeasons installed, `season` is the
+season of the world (`spring`, `summer`, `autumn`, `winter`) and `temperature` its temperature where the animal stands,
+in degrees Celsius; see [Seasons](Seasons).
+
+An animal at full detail looks at these conditions once in five game ticks, while its events and timers are taken
+every tick: a hit or a signal is never held back. A simplified animal looks at them at every decision
+(`simulation.lod.simple_every`).
+
+## Personality and emotions
+
+Every animal has five axes from 0 to 1: `bravery`, `aggression`, `sociability`, `curiosity` and `docility`. A species
+sets the mean of an axis with [`personality`](Species#character); a newborn animal gets a random
+value around that mean, `personality.spread` wide (0.15 by default), and keeps it. Conditions use the axes directly:
+
+```yaml
+choose:
+  options:
+    - wander: 0.2 * curiosity
+    - flee: 1.0 ?bravery < 0.3
+```
+
+An emotion has a strength from 0 to 1 and fades away: every `emotions.<name>.half_life` its strength is halved
+(30 seconds by default, a game day for `longing`). Behaviors raise emotions with the `emotion` mechanic, and
+`emotion(name)` in a condition reads the strength at that moment:
+
+```yaml
+triggers:
+  - on: damaged
+    do: [ "emotion{type=fear, add=0.4}" ]
+  - on: petted
+    do: [ "emotion{type=fear, add=-0.2}" ]
+```
+
+The strongest emotion above `emotions.threshold` (0.2 by default) leads, otherwise the animal is `calm`. The `mood`
+region follows the leading emotion when it has a state of that name, else it goes to `calm` (`calm`, `fear`, `panic`…); give it those states to
+let animations and conditions react. Fear above `emotions.panic.threshold` turns into `panic` for an animal with
+`bravery` below `emotions.panic.bravery_max`; a braver animal stays afraid. The numbers are in the
+[`emotions` section of config.yml](Configuration).
+
+## States in code
+
+Addons register a `BehaviorStateType` in `AnimalModule.onLoad`; a behavior uses it as `class: <id>` with optional
+`params:`.
+
+## Carrier bodies
+
+A [carrier](Species#carrier-bodies) has no AI of its own: the plugin pushes it towards its goal,
+without finding a way around obstacles.
+
+## Death
+
+When the body dies, the animal's death is announced with its cause and its killer, and the loot is chosen: the own
+`drops:` of the species, the `death_loot:` table of RoseLoot, or the vanilla drops. See
+[Death and drops](Death). A death is not a behavior event: the behavior of a dead animal is not ticked.
+
+## Walkthrough: why a pigeon takes off
+
+Follow `pigeon` in the [species catalog](Species-Catalog) to `dove` in the [behavior library](Behavior-Library). The species supplies the flying carrier and animation profile. The behavior inherits `roam` and adds interrupts in `activity`. Here is the launch state in isolation:
+
+```yaml
+launch:
+  animation: launch
+  goal: stop
+  transitions:
+    - on: marker{name=liftoff} -> ^flee
+  after: 10t -> ^flee
+```
+
+Damage (priority 80) or sensing a predator within ten blocks (75) requests `launch`. The bird stops while the clip plays. Its `liftoff` marker moves it to `flee`; the ten-tick fallback prevents a missing marker from trapping the bird. On entry to `flee` the bird jumps, runs the escape goal and returns to idle after three seconds.
+
+On a test bird, compare `/ma behavior graph pigeon` with a short trace. If you see `launch` and `flee` but the timing always follows the timeout, compare the marker name with the [profile](Pigeon-Profile). If you never see `launch`, check the sensed tag and the interrupt before editing the model.
+
+---
+
+[← Localization and placeholders](Localization) · [Home](Home) · [Models →](Models)

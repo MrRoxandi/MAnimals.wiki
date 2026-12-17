@@ -1,0 +1,158 @@
+# Commands
+
+MAnimals registers `/ma` through Cloud on Paper 1.21.4 and newer. All commands need the permission
+`manimals.admin`, or the matching `manimals.admin.<command>` (`cosmetic`, `reload`, `validate`, `spawn`, `inspect`, `debug`,
+`behavior`, `time`, `pack`, `schema`, `docs`, `new`, `lang`, `preview`). `manimals.admin.*` grants all of them;
+the console always has every permission.
+
+The arguments are plain text after `/ma`; a quoted piece stays together. A command that cannot do what it was asked
+says why instead of doing something else.
+
+## Inspection and content
+
+```text
+/ma reload
+/ma validate [species]
+```
+
+`reload` builds the content again and keeps the old content on an error. `validate` runs the same checks without
+publishing anything. Both list every error and warning with its file and line. With `species`, `validate` also says
+whether that species compiles from the files currently on disk.
+
+## Authoring content
+
+Paths below are relative to `plugins/MAnimals/`. For example, to start a new grazing animal:
+
+```text
+/ma new species farm/ox --from ungulate
+/ma validate farm/ox
+/ma preview farm/ox
+/ma reload
+```
+
+`new species <id> --from <template>` writes `species/<id>.yml` with an `extends` reference to a loaded template.
+It fills missing body settings with a starter mob and movement class. Edit those defaults before deploying.
+An existing file or loaded id is never replaced.
+
+`preview [species]` compiles the pending files and shows the body, movement, stages and inherited templates.
+`+` means new, `-` means removed, and `=` means the id also exists in the live content. Omit the id for all
+species. Like `validate`, this neither writes migrations nor spawns animals or publishes changes.
+
+| Command | Output |
+| --- | --- |
+| `/ma schema export` | Refreshes `.schema/{species,animations,cosmetics,breed,variant}.json` from the validation schemas. Pick the matching JSON Schema in your YAML editor. |
+| `/ma docs export` | Refreshes `docs/dsl.md` with registered mechanics, targeters, goals, events, states, needs and stations, including addon entries. `?` marks optional arguments. |
+| `/ma lang extract` | Moves literal display text into `lang/en.yml` and updates references. See [localization](Localization). |
+
+For automatic reloads while editing, see [dev-mode and backups](Configuration).
+
+## Content packs
+
+```text
+/ma pack list
+/ma pack info <id>
+/ma pack enable <id>
+/ma pack disable <id>
+```
+
+`manimals.admin.pack` grants these commands. `list` shows the last published packs and any missing
+requirements. `info` includes authors and priority. Both switches reload content and persist on success.
+See [installing and authoring packs](Packs).
+
+## Spawning
+
+```text
+/ma spawn <species> [breed] [gene=value…] [--at world,x,y,z]
+```
+
+Without `--at` a player spawns the animal at their feet; the console has no place, so it must give
+`--at`. The world must be loaded and `y` must be inside it. Numeric genes take their value in the bounds of the
+species; a duration gene is written with its unit, such as `lifespan=30d`. An allele gene is set by breeding, not
+here. A value outside the bounds is refused before anything is spawned.
+
+```text
+/ma spawn horse arab speed=0.3 --at world,0,64,0
+/ma spawn chicken --at world,10,70,10
+```
+
+## One animal
+
+```text
+/ma inspect [entity-uuid] [--source <path>]
+```
+
+Without an id, `inspect` shows the animal the player points at, up to 10 blocks away. From the console give the
+entity id. The report contains the species, breed, seed, loaded time, genes, character, emotions and the active path
+of every behavior region, as well as the variables, the remembered history and the scores of the last `choose`.
+
+`--source genes.speed` also prints the file, line and column the value came from. The layer it came through (template,
+species, breed) is not kept in the compiled content yet, so the line names the file only.
+
+## Debugging a behavior
+
+```text
+/ma behavior graph [species]
+/ma behavior trace <on|off> [entity-uuid]
+/ma behavior set <region> <state> [entity-uuid]
+/ma behavior emit <event> [key=value…] [entity-uuid]
+```
+
+`graph` prints the Mermaid state diagram of the species, by name or of the animal the player points at. `trace` writes
+every decision of that animal to the server log. `set` moves a region on the next decision, as the `goto` mechanic
+does. `emit` delivers an event to the animal, for example `emit petted` or `emit signal name=danger`.
+
+```text
+/ma behavior graph horse
+/ma behavior trace on 6f3c2a4e-…
+/ma behavior set activity walk 6f3c2a4e-…
+/ma behavior emit damaged by=player 6f3c2a4e-…
+```
+
+## The debug tag
+
+```text
+/ma debug tag [entity-uuid]
+```
+
+The tag is a temporary floating text above the animal, refreshed every second with its active region paths, emotions
+and the scores of its last choice. Repeat the command to take it away; it is also removed when the plugin stops. The
+tag is not saved with the world.
+
+The plugin targets Paper. A scheduled spawn confirms that a request was queued, not that an animal
+was created. Commands that need a live target cannot inspect an entity outside the caller's ownership context.
+See [region scheduling](Region-Scheduling) for the current limits.
+
+```text
+/ma debug lod
+```
+
+Shows how many animals run at each level of detail, and how much of the tick budget the last server tick spent.
+The levels follow the distance to the nearest player; see [`simulation`](Configuration).
+
+## Time
+
+```text
+/ma time [multiplier]
+```
+
+Without an argument it prints the current scale. `1` is normal speed, `2` makes game time run twice as fast and `0`
+stops it. The scale is between 0 and 100 and is not saved across a restart. It changes only the game clock of the
+animals, not the ticking of the server.
+
+## Equipment and player commands
+
+`/ma cosmetic tune <item> <species> <x> <y> <z> <scale>` saves a [fit adjustment](Cosmetics). Reload to apply it.
+
+| Player command | Guide |
+|---|---|
+| `/animals`, `/animals name`, `/animals access`, `/animals whistle`, `/animals release` | [Ownership and access](Ownership) |
+| `/animals command <animal> [name]` | [Pet commands](Pet-Commands) |
+| `/animals equip <animal>`, `/animals unequip <animal> <slot>` | [Equipment](Cosmetics) |
+| `/animals skin <animal> [skin]` | [Skins](Skins) |
+| `/animals store <animal>` | [Item storage](Storage) |
+
+See [permission defaults](Permissions). `release` makes an animal wild; using a storage item returns it to the world.
+
+---
+
+[← Animal memory, gestures and scars](Roleplay) · [Home](Home) · [Permissions →](Permissions)
